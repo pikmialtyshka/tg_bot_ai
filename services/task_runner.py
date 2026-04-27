@@ -107,12 +107,16 @@ class TaskRunner:
             recipients = json.loads(task_recipients_raw or '[]')
         except Exception as e:
             await log("SYSTEM", f"❌ Ошибка JSON в задаче #{task_id}: {e}")
-            db = SessionLocal(); update_task_status(db, task_id, "failed"); db.close()
+            db = SessionLocal()
+            update_task_status(db, task_id, "failed")
+            db.close()
             return
 
         if not accounts or not recipients:
             await log("SYSTEM", f"❌ AI-задача #{task_id}: нет аккаунтов или получателей")
-            db = SessionLocal(); update_task_status(db, task_id, "failed"); db.close()
+            db = SessionLocal()
+            update_task_status(db, task_id, "failed")
+            db.close()
             return
 
         base_prompt = load_ai_prompt()
@@ -152,7 +156,12 @@ class TaskRunner:
 
                 worker = self.account_manager.workers[account_phone]
                 persona = choose_persona()
-                first_message = await generate_initial_message(base_prompt, persona=persona, first_message_hint=first_message_hint, recipient=recipient)
+                first_message = await generate_initial_message(
+                    base_prompt,
+                    persona=persona,
+                    first_message_hint=first_message_hint,
+                    recipient=recipient,
+                )
 
                 try:
                     if recipient == "me":
@@ -183,7 +192,13 @@ class TaskRunner:
                                 persona_company=persona.get("company"),
                             )
                             ExcelCRMService().upsert_contact(contact)
-                            add_dialog_message(db, account_phone=account_phone, user_id=str(recipient_user_id), role="bot", text=first_message)
+                            add_dialog_message(
+                                db,
+                                account_phone=account_phone,
+                                user_id=str(recipient_user_id),
+                                role="bot",
+                                text=first_message,
+                            )
                         finally:
                             db.close()
                     else:
@@ -200,18 +215,36 @@ class TaskRunner:
                 except Exception as e:
                     errors += 1
                     await log(account_phone, f"❌ Ошибка: {e}. Аккаунт будет автоостановлен")
-                    await self.account_manager.stop_account(account_phone, reason=f"Исключение при отправке исходящего AI-сообщения получателю {recipient}: {type(e).__name__}: {e}", auto_stopped=True)
+                    await self.account_manager.stop_account(
+                        account_phone,
+                        reason=f"Исключение при отправке исходящего AI-сообщения получателю {recipient}: {type(e).__name__}: {e}",
+                        auto_stopped=True,
+                    )
 
         except asyncio.CancelledError:
-            db = SessionLocal(); update_task_stats(db, task_id, sent, errors); update_task_status(db, task_id, "stopped"); db.close()
+            db = SessionLocal()
+            update_task_stats(db, task_id, sent, errors)
+            update_task_status(db, task_id, "stopped")
+            db.close()
             await log("SYSTEM", f"⏹ AI-задача #{task_id} остановлена. Отправлено: {sent}, Ошибок: {errors}")
             raise
 
         db = SessionLocal()
         update_task_stats(db, task_id, sent, errors)
-        update_task_status(db, task_id, "completed")
+
+        # ВАЖНО:
+        # Раньше здесь задача автоматически переводилась в "completed".
+        # Из-за этого бот переставал отвечать лиду после первого сообщения.
+        # Теперь задача остаётся active/running до ручного завершения через кнопку.
+        update_task_status(db, task_id, "running")
+
         db.close()
-        await log("SYSTEM", f"✅ AI-задача #{task_id} завершена. Отправлено: {sent}, Ошибок: {errors}")
+        await log(
+            "SYSTEM",
+            f"✅ Первичная рассылка AI-задачи #{task_id} закончена. "
+            f"Задача остаётся активной до ручного завершения. "
+            f"Отправлено: {sent}, Ошибок: {errors}"
+        )
 
     async def _pump_queue(self):
         while self.queue:
@@ -226,6 +259,7 @@ class TaskRunner:
                 update_task_status(db, task_id, 'queued')
             finally:
                 db.close()
+
             t = asyncio.create_task(self.run_task(task_id))
             self.running_tasks[task_id] = t
             try:
@@ -234,12 +268,15 @@ class TaskRunner:
                 pass
             finally:
                 self.running_tasks.pop(task_id, None)
+
         self.queue_task = None
 
     async def start_task(self, task_id: int):
         if task_id in self.running_tasks or task_id in self.queue:
             return False
+
         self.queue.append(task_id)
+
         db = SessionLocal()
         try:
             task = get_task(db, task_id)
@@ -247,18 +284,32 @@ class TaskRunner:
                 update_task_status(db, task_id, 'queued')
         finally:
             db.close()
+
         if not self.queue_task or self.queue_task.done():
             self.queue_task = asyncio.create_task(self._pump_queue())
+
         return True
 
     async def stop_task(self, task_id: int):
         if task_id in self.queue:
             self.queue.remove(task_id)
-            db = SessionLocal(); update_task_status(db, task_id, 'stopped'); db.close()
+            db = SessionLocal()
+            update_task_status(db, task_id, 'stopped')
+            db.close()
             return True
+
         running_task = self.running_tasks.get(task_id)
         if not running_task:
+            db = SessionLocal()
+            try:
+                task = get_task(db, task_id)
+                if task and task.status == "running":
+                    update_task_status(db, task_id, "stopped")
+                    return True
+            finally:
+                db.close()
             return False
+
         running_task.cancel()
         try:
             await running_task
@@ -266,6 +317,7 @@ class TaskRunner:
             pass
         finally:
             self.running_tasks.pop(task_id, None)
+
         return True
 
     async def pause_queue(self):
@@ -279,4 +331,8 @@ class TaskRunner:
         return True
 
     def queue_status(self):
-        return {'paused': self.paused, 'queued': list(self.queue), 'running': list(self.running_tasks.keys())}
+        return {
+            'paused': self.paused,
+            'queued': list(self.queue),
+            'running': list(self.running_tasks.keys()),
+        }
