@@ -1,27 +1,13 @@
 import random
 from typing import Dict, List
 
+# ОСТАВИЛИ список (можешь потом вернуть если надо)
 PERSONAS: List[Dict[str, str]] = [
     {
         "name": "Анна",
         "role": "специалист по направлению оценки клиентского сервиса",
         "company": "JobWalker",
-    },
-    {
-        "name": "Мария",
-        "role": "специалист отдела по работе с откликами",
-        "company": "JobWalker",
-    },
-    {
-        "name": "Екатерина",
-        "role": "координатор по подбору кандидатов",
-        "company": "JobWalker",
-    },
-    {
-        "name": "Алина",
-        "role": "специалист по коммуникации с кандидатами",
-        "company": "JobWalker",
-    },
+    }
 ]
 
 FIRST_MESSAGE_TEMPLATES: List[str] = [
@@ -51,9 +37,13 @@ EVASIVE_RESPONSES: List[str] = [
 ]
 
 
+# 🔥 ВОТ ГЛАВНОЕ ИСПРАВЛЕНИЕ
 def choose_persona() -> Dict[str, str]:
-    return random.choice(PERSONAS).copy()
-
+    return {
+        "name": "Анна",
+        "role": "специалист по направлению оценки клиентского сервиса",
+        "company": "JobWalker",
+    }
 
 
 def render_first_message(persona: Dict[str, str], fallback: str = "") -> str:
@@ -61,11 +51,9 @@ def render_first_message(persona: Dict[str, str], fallback: str = "") -> str:
     return template.format(**persona) if persona else fallback
 
 
-
 def should_use_evasive_reply(text: str) -> bool:
     normalized = (text or "").strip().lower()
     return any(pattern in normalized for pattern in EVASIVE_PATTERNS)
-
 
 
 def get_evasive_reply() -> str:
