@@ -1,0 +1,11 @@
+.env
+*.session
+*.log
+*.db
+*.sqlite
+*.sqlite3
+crm_leads.xlsx
+__pycache__/
+*.pyc
+venv/
+.venv/
